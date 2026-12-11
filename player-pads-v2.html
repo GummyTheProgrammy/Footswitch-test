@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Player de pads v2</title>
+<style>
+:root{color-scheme:light;--bg:#e6e8ee;--panel:#f7f8fb;--pad:#fff;--text:#1c2030;--muted:#5d6478;--line:#c3c8d6;--on:#ffb000;--on-text:#1c1400}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#1b1e29;--panel:#252938;--pad:#31364a;--text:#eef0f7;--muted:#a3a9bf;--line:#474d66}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;background:var(--bg);color:var(--text);font:15px/1.4 "Segoe UI",system-ui,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:16px 20px 8px}
+h1{font-size:22px;margin:0 auto 0 0}
+button,.btn{font:inherit;color:var(--text);background:var(--pad);border:1px solid var(--line);border-radius:6px;padding:7px 12px;cursor:pointer}
+button:focus-visible,input:focus-visible,input:focus-visible+span{outline:3px solid var(--on);outline-offset:2px}
+#folder{position:absolute;opacity:0;width:1px;height:1px}
+.rig{margin:0 20px 12px;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+.rig-top{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:center;margin-bottom:10px;color:var(--muted);font-size:13px}
+.rig-top strong{color:var(--text);font-size:15px}
+.fsrow{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
+.fs{text-align:center}
+.fs>button.sw{width:100%;height:64px;font-size:20px;font-weight:700;border-bottom:6px solid var(--line)}
+.fs.hit>button.sw{background:var(--on);color:var(--on-text);border-color:#b57d00}
+.fs.learning>button.learn{background:var(--on);color:var(--on-text)}
+.fs .map{display:block;font-size:12px;color:var(--muted);min-height:18px;margin:4px 0;overflow-wrap:anywhere}
+.fs .learn{font-size:12px;padding:3px 8px}
+main{flex:1;padding:0 20px 20px}
+.logbox summary{cursor:pointer;font-weight:600}
+.logbox .row{display:flex;gap:8px;margin-top:8px}
+#log{max-height:260px;overflow:auto;margin:8px 0 0;padding:8px;background:var(--bg);border:1px solid var(--line);border-radius:6px;font:12px/1.45 Consolas,monospace;white-space:pre-wrap;user-select:text}
+.bank{display:grid;grid-template-columns:150px repeat(4,minmax(0,1fr));gap:10px;margin-bottom:8px;padding:8px;border-radius:10px;border:2px solid transparent;align-items:stretch}
+.bank.current{border-color:var(--on);background:var(--panel)}
+.bank h2{font-size:15px;margin:0;align-self:center;overflow-wrap:anywhere}
+.pad{min-height:84px;text-align:left;overflow-wrap:anywhere;border-bottom:6px solid var(--line);font-weight:600}
+.pad b{display:inline-block;min-width:22px;margin-right:6px;padding:0 5px;border-radius:4px;background:var(--text);color:var(--bg);text-align:center}
+.pad.playing{background:var(--on);color:var(--on-text);border-color:#b57d00}
+.pad.paused{border-color:var(--on)}
+.pad.error{border-color:#e5484d}
+#now{position:sticky;bottom:0;max-height:40vh;overflow:auto;background:var(--panel);border-top:2px solid var(--line);padding:8px 20px}
+#now:empty{display:none}
+.voice{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:6px 0}
+.name{flex:1 1 180px;overflow-wrap:anywhere}
+.name small{display:block;color:var(--muted)}
+.seek{flex:2 1 200px}
+.time{min-width:92px;font-variant-numeric:tabular-nums;color:var(--muted)}
+.vol{width:90px}
+input[type=range]{accent-color:var(--on)}
+@media (max-width:760px){.bank{grid-template-columns:1fr 1fr}.bank h2{grid-column:1/-1}.fsrow{grid-template-columns:repeat(3,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Player de pads</h1>
+  <label><input type="file" id="folder" webkitdirectory multiple><span class="btn">Escolher pasta</span></label>
+  <button id="pauseAll">Pausar tudo</button>
+  <button id="resumeAll">Continuar tudo</button>
+  <button id="stopAll">Parar tudo</button>
+</header>
+
+<section class="rig" aria-label="Pedaleira">
+  <div class="rig-top">
+    <strong id="bankInfo">Nenhum banco</strong>
+    <span id="midiStatus">MIDI: iniciando…</span>
+    <span id="midiLast"></span>
+    <button id="midiConnect" class="learn" hidden>Conectar MIDI</button>
+    <button id="bleConnect" class="learn" hidden>Conectar por Bluetooth</button>
+    <button id="clearMap" class="learn">Limpar gravações</button>
+  </div>
+  <div class="fsrow" id="fsrow"></div>
+</section>
+
+<details class="rig logbox" open>
+  <summary>Log de diagnóstico</summary>
+  <div class="row"><button id="logCopy" class="learn">Copiar log</button><button id="logClear" class="learn">Limpar log</button></div>
+  <pre id="log"></pre>
+</details>
+
+<main id="banks"><p>Escolha a pasta principal. Cada subpasta com MP3 ou WAV vira um banco com até 4 músicas (A, B, C, D).</p></main>
+<section id="now" aria-label="Áudios ativos"></section>
+
+<script>
+const $ = id => document.getElementById(id);
+const FUNCS = ['AB', 'A', 'B', 'C', 'D', 'CD'];
+const NAMES = { AB: 'AB ◀ banco', CD: 'banco ▶ CD' };
+let banks = [], pads = [], cur = 0, learning = null, map = {}, lastHit = {};
+const fsEls = {};
+
+const LOG = [];
+function log(msg) {
+  const d = new Date(), p = (n, l = 2) => String(n).padStart(l, '0');
+  LOG.push(p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()) + '.' + p(d.getMilliseconds(), 3) + '  ' + msg);
+  if (LOG.length > 500) LOG.shift();
+  const box = $('log');
+  if (!box) return;
+  box.textContent = LOG.join('\n');
+  box.scrollTop = box.scrollHeight;
+}
+const hex = arr => [...arr].map(b => b.toString(16).padStart(2, '0')).join(' ');
+const errText = e => (e && e.name ? e.name : 'Erro') + ': ' + (e && e.message ? e.message : e);
+
+try { map = JSON.parse(localStorage.getItem('pads-midi-map') || '{}'); } catch { map = {}; }
+const saveMap = () => { try { localStorage.setItem('pads-midi-map', JSON.stringify(map)); } catch {} };
+
+function el(tag, props = {}, ...kids) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...kids);
+  return node;
+}
+const fmt = s => isFinite(s) ? Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0') : '0:00';
+const byName = (a, b) => a.localeCompare(b, 'pt-BR', { numeric: true, sensitivity: 'base' });
+
+/* ---------- pedaleira (botões virtuais + gravação) ---------- */
+function renderRig() {
+  $('fsrow').replaceChildren();
+  for (const fn of FUNCS) {
+    const sw = el('button', { className: 'sw', textContent: fn, title: NAMES[fn] || 'Música ' + fn, onclick: () => press(fn) });
+    const lbl = el('span', { className: 'map' });
+    const learn = el('button', { className: 'learn', onclick: () => startLearn(fn) });
+    fsEls[fn] = { box: el('div', { className: 'fs' }, sw, lbl, learn), lbl, learn };
+    $('fsrow').append(fsEls[fn].box);
+  }
+  refreshRig();
+}
+function refreshRig() {
+  for (const fn of FUNCS) {
+    const f = fsEls[fn], on = learning === fn;
+    f.box.classList.toggle('learning', on);
+    f.lbl.textContent = on ? 'Aperte o botão no pedal…' : map[fn] ? 'MIDI: ' + map[fn] : 'sem MIDI gravado';
+    f.learn.textContent = on ? 'Cancelar' : map[fn] ? 'Regravar' : 'Gravar';
+  }
+}
+function startLearn(fn) { learning = learning === fn ? null : fn; refreshRig(); }
+$('clearMap').onclick = () => { map = {}; learning = null; saveMap(); refreshRig(); };
+
+function flash(fn) {
+  const box = fsEls[fn].box;
+  box.classList.add('hit');
+  setTimeout(() => box.classList.remove('hit'), 160);
+}
+
+// Ponto único de entrada: botão da tela e MIDI passam por aqui
+function press(fn) {
+  flash(fn);
+  if (!banks.length) return;
+  if (fn === 'AB') setBank(cur - 1);
+  else if (fn === 'CD') setBank(cur + 1);
+  else {
+    const pad = banks[cur].pads['ABCD'.indexOf(fn)];
+    if (pad) trigger(pad);
+  }
+}
+
+function setBank(i) {
+  if (!banks.length) return;
+  cur = (i + banks.length) % banks.length;
+  banks.forEach((b, k) => b.row.classList.toggle('current', k === cur));
+  $('bankInfo').textContent = 'Banco ' + (cur + 1) + '/' + banks.length + ': ' + banks[cur].name;
+  banks[cur].row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+/* ---------- MIDI ---------- */
+const setStatus = t => { $('midiStatus').textContent = 'MIDI: ' + t; log('Status: ' + t); };
+
+function initMidi() {
+  $('midiConnect').hidden = true;
+  if (!navigator.requestMIDIAccess) { setStatus('este navegador não tem Web MIDI (use Chrome ou Edge)'); return; }
+  navigator.requestMIDIAccess().then(access => {
+    const bind = () => {
+      const names = [];
+      access.inputs.forEach(inp => { inp.onmidimessage = onMidi; names.push(inp.name); log('Entrada MIDI: ' + inp.name + ' (' + inp.state + ', ' + inp.connection + ')'); });
+      setStatus(names.length ? 'ativo (' + names.join(', ') + ')' : 'ativo, mas nenhuma entrada conectada');
+    };
+    access.onstatechange = bind;
+    bind();
+  }).catch(err => { log('requestMIDIAccess falhou: ' + errText(err)); setStatus('permissão negada'); $('midiConnect').hidden = false; });
+}
+$('midiConnect').onclick = initMidi;
+
+/* ---------- Bluetooth direto (BLE MIDI via Web Bluetooth, sem depender do MIDI do sistema) ---------- */
+const BLE_SVC = '03b80e5a-ede8-4b33-a751-6ce34ec4c700';
+const BLE_CHR = '7772e5db-3868-4112-a1a9-f2669d106bf3';
+$('bleConnect').hidden = !navigator.bluetooth;
+
+function parseBle(d) { // pacote BLE MIDI: cabeçalho, depois (timestamp, status, dados)
+  let i = 1, status = 0;
+  while (i < d.length) {
+    if (d[i] & 0x80) { i++; if (i >= d.length) break; } // timestamp
+    if (d[i] & 0x80) status = d[i++];
+    if (status < 0x80 || status >= 0xF0) { i++; continue; }
+    const n = ((status & 0xF0) === 0xC0 || (status & 0xF0) === 0xD0) ? 1 : 2;
+    if (i + n > d.length) break;
+    onMidi({ data: [status, d[i], n > 1 ? d[i + 1] : 0] });
+    i += n;
+  }
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('tempo esgotado em ' + what + ' (' + ms + ' ms)')), ms))]);
+let bleBusy = false;
+
+// Conecta, acha o serviço BLE MIDI e liga as notificações, com até 3 tentativas
+async function bleSetup(dev, t0) {
+  const ms = () => Math.round(performance.now() - t0) + ' ms';
+  bleBusy = true;
+  let lastErr;
+  try {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        if (dev.gatt.connected) { log('Limpando conexão antiga antes da tentativa ' + attempt); dev.gatt.disconnect(); await sleep(700); }
+        log('Tentativa ' + attempt + ': conectando ao GATT… (' + ms() + ')');
+        const server = await withTimeout(dev.gatt.connect(), 10000, 'gatt.connect');
+        log('GATT conectado (' + ms() + ')');
+        const svc = await withTimeout(server.getPrimaryService(BLE_SVC), 8000, 'getPrimaryService');
+        log('Serviço BLE MIDI encontrado (' + ms() + ')');
+        const chr = await withTimeout(svc.getCharacteristic(BLE_CHR), 5000, 'getCharacteristic');
+        chr.addEventListener('characteristicvaluechanged', e => {
+          const v = e.target.value;
+          const bytes = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+          log('Pacote BLE: ' + hex(bytes));
+          parseBle(bytes);
+        });
+        await withTimeout(chr.startNotifications(), 5000, 'startNotifications');
+        log('Notificações ativas (' + ms() + ')');
+        return;
+      } catch (err) {
+        lastErr = err;
+        log('Tentativa ' + attempt + ' falhou (' + ms() + '): ' + errText(err));
+        await sleep(800);
+      }
+    }
+    throw lastErr;
+  } finally { bleBusy = false; }
+}
+
+// Se o pedal cair depois de conectado, tenta reconectar sozinho
+async function onBleDrop(ev) {
+  const dev = ev.target;
+  log('Pedal desconectou.');
+  if (bleBusy) { log('(a conexão em andamento cuida disso)'); return; }
+  setStatus('Bluetooth desconectado, tentando reconectar…');
+  for (let i = 1; i <= 3; i++) {
+    await sleep(1500);
+    try { await bleSetup(dev, performance.now()); setStatus('Bluetooth reconectado (' + (dev.name || 'pedal') + ')'); return; }
+    catch (e) { log('Reconexão ' + i + ' falhou: ' + errText(e)); }
+  }
+  setStatus('Bluetooth desconectado. Clique em Conectar por Bluetooth.');
+}
+
+$('bleConnect').onclick = async ev => {
+  let step = 'escolhendo o dispositivo';
+  const t0 = performance.now();
+  const ms = () => Math.round(performance.now() - t0) + ' ms';
+  const onBlur = () => log('Janela perdeu o foco (' + ms() + ')');
+  const onFocus = () => log('Janela recebeu o foco (' + ms() + ')');
+  window.addEventListener('blur', onBlur);
+  window.addEventListener('focus', onFocus);
+  try {
+    log('--- Clique em Conectar por Bluetooth (shift=' + ev.shiftKey + ')');
+    setStatus('Bluetooth: escolha o pedal na janela do navegador…');
+    const opts = ev.shiftKey
+      ? { acceptAllDevices: true, optionalServices: [BLE_SVC] }
+      : { filters: [{ namePrefix: 'FootCtrl' }, { services: [BLE_SVC] }], optionalServices: [BLE_SVC] };
+    const dev = await navigator.bluetooth.requestDevice(opts);
+    log('Dispositivo escolhido após ' + ms() + ': ' + (dev.name || '(sem nome)') + ' id=' + dev.id);
+    if (!dev.hooked) { dev.hooked = true; dev.addEventListener('gattserverdisconnected', onBleDrop); }
+    step = 'conectando e ativando as notificações';
+    await bleSetup(dev, t0);
+    setStatus('Bluetooth ativo (' + (dev.name || 'pedal') + ')');
+  } catch (err) {
+    log('FALHA na etapa "' + step + '" após ' + ms() + ': ' + errText(err));
+    setStatus('Bluetooth, etapa "' + step + '": ' + errText(err));
+  } finally {
+    window.removeEventListener('blur', onBlur);
+    window.removeEventListener('focus', onFocus);
+  }
+};
+
+$('logClear').onclick = () => { LOG.length = 0; $('log').textContent = ''; };
+$('logCopy').onclick = async () => {
+  const text = LOG.join('\n');
+  try { await navigator.clipboard.writeText(text); log('Log copiado.'); }
+  catch {
+    const r = document.createRange(); r.selectNodeContents($('log'));
+    const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+    log('Não consegui copiar sozinho: o texto do log foi selecionado, use Ctrl+C.');
+  }
+};
+
+async function envInfo() {
+  log('Navegador: ' + navigator.userAgent);
+  log('Endereço: ' + location.protocol + ' | contexto seguro: ' + isSecureContext + ' | ' + (self !== top ? 'DENTRO DE IFRAME' : 'janela principal'));
+  log('navigator.bluetooth: ' + !!navigator.bluetooth + ' | requestMIDIAccess: ' + !!navigator.requestMIDIAccess);
+  const pol = document.permissionsPolicy || document.featurePolicy;
+  if (pol && pol.allowsFeature) log('Política de permissões permite bluetooth: ' + pol.allowsFeature('bluetooth') + ' | midi: ' + pol.allowsFeature('midi'));
+  else log('Política de permissões: não consegui consultar');
+  if (navigator.bluetooth && navigator.bluetooth.getAvailability) {
+    try { log('Bluetooth disponível (getAvailability): ' + await navigator.bluetooth.getAvailability()); }
+    catch (e) { log('getAvailability falhou: ' + errText(e)); }
+  }
+  try { log('Permissão bluetooth: ' + (await navigator.permissions.query({ name: 'bluetooth' })).state); }
+  catch (e) { log('Permissão bluetooth: ' + errText(e)); }
+}
+envInfo();
+
+function onMidi(e) {
+  const [status, d1, d2] = e.data;
+  const type = status & 0xF0, ch = (status & 15) + 1;
+  if (![0x80, 0x90, 0xB0, 0xC0].includes(type)) return; // ignora clock e outros
+  log('MIDI recebido: ' + hex(e.data));
+  const ref = type === 0xC0 ? 'Program ' + d1 : type === 0xB0 ? 'CC ' + d1 : 'Nota ' + d1;
+  const label = ref + ' · canal ' + ch;
+  $('midiLast').textContent = 'Última mensagem: ' + label + (type === 0xB0 ? ' = ' + d2 : '');
+  if (type === 0x80 || (type === 0x90 && !d2) || (type === 0xB0 && !d2)) return; // soltar o botão
+  const now = performance.now();
+  if (now - (lastHit[label] || 0) < 120) return; // evita duplicata
+  lastHit[label] = now;
+
+  if (learning) {
+    const other = Object.keys(map).find(k => map[k] === label && k !== learning);
+    if (other) {
+      log('NÃO gravado: "' + label + '" já pertence ao botão ' + other + '. O pedal mandou o mesmo sinal para botões diferentes?');
+      $('midiLast').textContent = 'Esse sinal já é do botão ' + other + '. Aperte outro botão do pedal.';
+      return;
+    }
+    map[learning] = label;
+    log('Gravado: ' + learning + ' = ' + label);
+    learning = null;
+    saveMap();
+    refreshRig();
+    return;
+  }
+  const fn = Object.keys(map).find(k => map[k] === label);
+  if (fn) { log('Botão ' + fn + ' acionado pelo MIDI'); press(fn); }
+}
+
+/* ---------- pastas e áudios ---------- */
+$('folder').addEventListener('change', e => {
+  const files = [...e.target.files];
+  if (!files.length) return;
+  const folders = new Map();
+  for (const f of files) {
+    const parts = f.webkitRelativePath.split('/'); // principal/subpasta/arquivo
+    if (parts.length !== 3 || !/\.(mp3|wav)$/i.test(f.name) || f.name.startsWith('._')) continue;
+    if (!folders.has(parts[1])) folders.set(parts[1], []);
+    folders.get(parts[1]).push(f);
+  }
+  e.target.value = '';
+  build(folders);
+});
+
+function build(folders) {
+  pads.forEach(p => { stop(p); URL.revokeObjectURL(p.url); });
+  pads = []; banks = []; cur = 0;
+  $('banks').replaceChildren();
+  $('bankInfo').textContent = 'Nenhum banco';
+  if (!folders.size) {
+    $('banks').append(el('p', { textContent: 'Nenhum MP3 ou WAV nas subpastas. Escolha a pasta que contém as subpastas com os áudios.' }));
+    return;
+  }
+  for (const name of [...folders.keys()].sort(byName)) {
+    const bank = { name, pads: [], row: el('div', { className: 'bank' }, el('h2', { textContent: name })) };
+    folders.get(name).sort((a, b) => byName(a.name, b.name)).slice(0, 4).forEach((file, i) => {
+      const url = URL.createObjectURL(file);
+      const pad = { name: file.name.replace(/\.(mp3|wav)$/i, ''), bank, url, audio: new Audio(url), voice: null };
+      pad.label = el('span', { textContent: pad.name });
+      pad.button = el('button', { className: 'pad', onclick: () => { setBank(banks.indexOf(bank)); trigger(pad); } }, el('b', { textContent: 'ABCD'[i] }), pad.label);
+      pad.audio.preload = 'metadata';
+      pad.audio.onplay = pad.audio.onpause = pad.audio.ontimeupdate = pad.audio.onloadedmetadata = () => refresh(pad);
+      pad.audio.onended = () => stop(pad);
+      bank.pads.push(pad);
+      pads.push(pad);
+      bank.row.append(pad.button);
+    });
+    banks.push(bank);
+    $('banks').append(bank.row);
+  }
+  setBank(0);
+}
+
+// Toca do início, sem interromper os outros áudios
+function trigger(pad) {
+  pad.audio.currentTime = 0;
+  if (!pad.voice) addVoice(pad);
+  play(pad);
+}
+function play(pad) {
+  pad.audio.play().catch(err => {
+    if (err.name === 'AbortError') return;
+    stop(pad);
+    pad.button.classList.add('error');
+    pad.label.textContent = pad.name + ' (não foi possível tocar)';
+  });
+}
+function stop(pad) {
+  pad.audio.pause();
+  pad.audio.currentTime = 0;
+  if (pad.voice) { pad.voice.row.remove(); pad.voice = null; }
+  pad.button.classList.remove('playing', 'paused');
+}
+function skip(pad, step) {
+  const list = pad.bank.pads;
+  const next = list[(list.indexOf(pad) + step + list.length) % list.length];
+  stop(pad);
+  trigger(next);
+}
+function seekBy(pad, secs) {
+  const a = pad.audio;
+  a.currentTime = Math.max(0, Math.min(a.duration || 0, a.currentTime + secs));
+}
+
+function addVoice(pad) {
+  const btn = (text, title, onclick) => el('button', { textContent: text, title, ariaLabel: title, onclick });
+  const toggle = btn('⏸', 'Pausar', () => pad.audio.paused ? play(pad) : pad.audio.pause());
+  const seek = el('input', { type: 'range', className: 'seek', min: 0, max: 1000, value: 0, ariaLabel: 'Posição' });
+  seek.oninput = () => { if (isFinite(pad.audio.duration)) pad.audio.currentTime = seek.value / 1000 * pad.audio.duration; };
+  const vol = el('input', { type: 'range', className: 'vol', min: 0, max: 1, step: 0.01, value: pad.audio.volume, title: 'Volume', ariaLabel: 'Volume' });
+  vol.oninput = () => pad.audio.volume = vol.value;
+  const time = el('span', { className: 'time' });
+  const row = el('div', { className: 'voice' },
+    el('div', { className: 'name' }, pad.name, el('small', { textContent: pad.bank.name })),
+    btn('⏮', 'Anterior do banco', () => skip(pad, -1)),
+    btn('−10s', 'Voltar 10 segundos', () => seekBy(pad, -10)),
+    toggle,
+    btn('⏹', 'Parar', () => stop(pad)),
+    btn('+10s', 'Avançar 10 segundos', () => seekBy(pad, 10)),
+    btn('⏭', 'Próximo do banco', () => skip(pad, 1)),
+    seek, time, vol);
+  pad.voice = { row, toggle, seek, time };
+  $('now').append(row);
+}
+function refresh(pad) {
+  const v = pad.voice, a = pad.audio;
+  if (!v) return;
+  pad.button.classList.toggle('playing', !a.paused);
+  pad.button.classList.toggle('paused', a.paused);
+  v.toggle.textContent = a.paused ? '▶' : '⏸';
+  v.toggle.title = v.toggle.ariaLabel = a.paused ? 'Continuar' : 'Pausar';
+  v.seek.value = a.duration ? a.currentTime / a.duration * 1000 : 0;
+  v.time.textContent = fmt(a.currentTime) + ' / ' + fmt(a.duration);
+}
+
+$('pauseAll').onclick = () => pads.forEach(p => p.voice && p.audio.pause());
+$('resumeAll').onclick = () => pads.forEach(p => p.voice && play(p));
+$('stopAll').onclick = () => pads.forEach(stop);
+
+renderRig();
+initMidi();
+</script>
+</body>
+</html>
