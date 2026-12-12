@@ -65,6 +65,7 @@ input[type=range]{accent-color:var(--on)}
     <button id="midiConnect" class="learn" hidden>Conectar MIDI</button>
     <button id="bleConnect" class="learn" hidden>Conectar por Bluetooth</button>
     <button id="clearMap" class="learn">Limpar gravações</button>
+    <label title="Program Change 0 a 31: número ÷ 4 = banco, resto = botão (A, B, C, D)"><input type="checkbox" id="groupMode" checked> Grupos do pedal = bancos</label>
   </div>
   <div class="fsrow" id="fsrow"></div>
 </section>
@@ -329,6 +330,17 @@ function onMidi(e) {
     refreshRig();
     return;
   }
+  if (groupMode && type === 0xC0) { // pedal por grupos: PC = (grupo - 1) * 4 + botão
+    const bankIdx = Math.floor(d1 / 4), slot = d1 % 4;
+    if (bankIdx < banks.length) {
+      log('Pedal por grupos: PC ' + d1 + ' = banco ' + (bankIdx + 1) + ' (' + banks[bankIdx].name + '), botão ' + 'ABCD'[slot]);
+      setBank(bankIdx);
+      press('ABCD'[slot]);
+    } else {
+      log('PC ' + d1 + ' aponta para o banco ' + (bankIdx + 1) + ', mas só existem ' + banks.length + ' bancos.');
+    }
+    return;
+  }
   const fn = Object.keys(map).find(k => map[k] === label);
   if (fn) { log('Botão ' + fn + ' acionado pelo MIDI'); press(fn); }
 }
@@ -442,6 +454,15 @@ function refresh(pad) {
 $('pauseAll').onclick = () => pads.forEach(p => p.voice && p.audio.pause());
 $('resumeAll').onclick = () => pads.forEach(p => p.voice && play(p));
 $('stopAll').onclick = () => pads.forEach(stop);
+
+let groupMode = true;
+try { groupMode = localStorage.getItem('pads-group-mode') !== '0'; } catch {}
+$('groupMode').checked = groupMode;
+$('groupMode').onchange = () => {
+  groupMode = $('groupMode').checked;
+  try { localStorage.setItem('pads-group-mode', groupMode ? '1' : '0'); } catch {}
+  log('Grupos do pedal = bancos: ' + (groupMode ? 'ligado' : 'desligado'));
+};
 
 renderRig();
 initMidi();
